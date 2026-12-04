@@ -779,7 +779,7 @@ impl PluginParameters for PluginParametersInstance {
             &mut ptr as *mut *mut u8 as *mut c_void,
             0.0,
         );
-        // Surf patch: a plugin without chunk support leaves the pointer null and
+        // Mujica patch: a plugin without chunk support leaves the pointer null and
         // returns 0 (or garbage). Building a slice from that is undefined behaviour.
         if ptr.is_null() || len <= 0 {
             return Vec::new();
@@ -798,7 +798,7 @@ impl PluginParameters for PluginParametersInstance {
             &mut ptr as *mut *mut u8 as *mut c_void,
             0.0,
         );
-        // Surf patch: a plugin without chunk support leaves the pointer null and
+        // Mujica patch: a plugin without chunk support leaves the pointer null and
         // returns 0 (or garbage). Building a slice from that is undefined behaviour.
         if ptr.is_null() || len <= 0 {
             return Vec::new();

@@ -1,0 +1,18 @@
+[package]
+name = "mujica-audio"
+description = "Mujica audio engine, built-in piano and offline rendering"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+mujica-core.workspace = true
+anyhow.workspace = true
+cpal.workspace = true
+crossbeam-channel.workspace = true
+hound.workspace = true
+parking_lot.workspace = true
+rustysynth.workspace = true
+sha2.workspace = true
+mujica-platform.workspace = true
+ureq.workspace = true

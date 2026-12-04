@@ -865,18 +865,114 @@ dependencies = [
 ]
 
 [[package]]
+name = "mujica-audio"
+version = "0.4.0"
+dependencies = [
+ "anyhow",
+ "cpal",
+ "crossbeam-channel",
+ "hound",
+ "mujica-core",
+ "mujica-platform",
+ "parking_lot",
+ "rustysynth",
+ "sha2",
+ "ureq",
+]
+
+[[package]]
+name = "mujica-core"
+version = "0.4.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "mujica-engine"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "hound",
+ "mujica-audio",
+ "mujica-core",
+ "mujica-midi",
+ "mujica-platform",
+ "mujica-plugin",
  "serde",
  "serde_json",
- "surf-audio",
- "surf-core",
- "surf-midi",
- "surf-platform",
- "surf-plugin",
+]
+
+[[package]]
+name = "mujica-midi"
+version = "0.4.0"
+dependencies = [
+ "alsa",
+ "anyhow",
+ "coremidi",
+ "crossbeam-channel",
+ "midly",
+ "mujica-core",
+ "windows 0.61.3",
+]
+
+[[package]]
+name = "mujica-platform"
+version = "0.4.0"
+dependencies = [
+ "anyhow",
+ "libc",
+ "windows 0.61.3",
+]
+
+[[package]]
+name = "mujica-plugin"
+version = "0.4.0"
+dependencies = [
+ "anyhow",
+ "mujica-audio",
+ "mujica-core",
+ "mujica-platform",
+ "serde",
+ "serde_json",
+ "vst",
+ "vst3-host",
+ "windows 0.61.3",
+]
+
+[[package]]
+name = "mujica-visual"
+version = "0.4.0"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "mujica-core",
+ "naga",
+ "png",
+ "pollster",
+ "wgpu",
+]
+
+[[package]]
+name = "mujica-vst-host"
+version = "0.4.0"
+dependencies = [
+ "anyhow",
+ "hound",
+ "libc",
+ "mujica-audio",
+ "mujica-core",
+ "mujica-platform",
+ "mujica-plugin",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
+ "serde",
+ "serde_json",
+ "vst3-host",
+ "windows 0.61.3",
 ]
 
 [[package]]
@@ -1628,102 +1724,6 @@ name = "subtle"
 version = "2.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
-
-[[package]]
-name = "surf-audio"
-version = "0.3.0"
-dependencies = [
- "anyhow",
- "cpal",
- "crossbeam-channel",
- "hound",
- "parking_lot",
- "rustysynth",
- "sha2",
- "surf-core",
- "surf-platform",
- "ureq",
-]
-
-[[package]]
-name = "surf-core"
-version = "0.3.0"
-dependencies = [
- "anyhow",
- "base64 0.22.1",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "surf-midi"
-version = "0.3.0"
-dependencies = [
- "alsa",
- "anyhow",
- "coremidi",
- "crossbeam-channel",
- "midly",
- "surf-core",
- "windows 0.61.3",
-]
-
-[[package]]
-name = "surf-platform"
-version = "0.3.0"
-dependencies = [
- "anyhow",
- "libc",
- "windows 0.61.3",
-]
-
-[[package]]
-name = "surf-plugin"
-version = "0.3.0"
-dependencies = [
- "anyhow",
- "serde",
- "serde_json",
- "surf-audio",
- "surf-core",
- "surf-platform",
- "vst",
- "vst3-host",
- "windows 0.61.3",
-]
-
-[[package]]
-name = "surf-plugin-host"
-version = "0.3.0"
-dependencies = [
- "anyhow",
- "hound",
- "libc",
- "objc2",
- "objc2-app-kit",
- "objc2-foundation",
- "serde",
- "serde_json",
- "surf-audio",
- "surf-core",
- "surf-platform",
- "surf-plugin",
- "vst3-host",
- "windows 0.61.3",
-]
-
-[[package]]
-name = "surf-visual"
-version = "0.3.0"
-dependencies = [
- "anyhow",
- "bytemuck",
- "naga",
- "png",
- "pollster",
- "surf-core",
- "wgpu",
-]
 
 [[package]]
 name = "syn"

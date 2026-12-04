@@ -10,11 +10,11 @@ name = "mujica-engine"
 path = "src/main.rs"
 
 [dependencies]
-surf-core.workspace = true
-surf-audio.workspace = true
-surf-midi.workspace = true
-surf-platform.workspace = true
-surf-plugin.workspace = true
+mujica-core.workspace = true
+mujica-audio.workspace = true
+mujica-midi.workspace = true
+mujica-platform.workspace = true
+mujica-plugin.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true

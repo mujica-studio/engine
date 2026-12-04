@@ -1,29 +1,29 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/surf-core",
-    "crates/surf-platform",
-    "crates/surf-midi",
-    "crates/surf-audio",
-    "crates/surf-plugin",
-    "crates/surf-visual",
-    "apps/surf-plugin-host",
+    "crates/mujica-core",
+    "crates/mujica-platform",
+    "crates/mujica-midi",
+    "crates/mujica-audio",
+    "crates/mujica-plugin",
+    "crates/mujica-visual",
+    "apps/mujica-vst-host",
     "apps/mujica-engine",
 ]
 exclude = ["vendor/vst", "vendor/vst3-host"]
-default-members = ["apps/mujica-engine", "apps/surf-plugin-host"]
+default-members = ["apps/mujica-engine", "apps/mujica-vst-host"]
 
 [workspace.package]
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
-surf-core = { path = "crates/surf-core" }
-surf-midi = { path = "crates/surf-midi" }
-surf-audio = { path = "crates/surf-audio" }
-surf-platform = { path = "crates/surf-platform" }
-surf-plugin = { path = "crates/surf-plugin" }
+mujica-core = { path = "crates/mujica-core" }
+mujica-midi = { path = "crates/mujica-midi" }
+mujica-audio = { path = "crates/mujica-audio" }
+mujica-platform = { path = "crates/mujica-platform" }
+mujica-plugin = { path = "crates/mujica-plugin" }
 
 anyhow = "1"
 base64 = "0.22.1"

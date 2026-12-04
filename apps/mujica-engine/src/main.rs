@@ -4,7 +4,7 @@
 //! Speaks line-delimited JSON on stdin/stdout so any UI process (such as the
 //! Pion + Invar `mujica_app` shell) can drive real OS audio (`cpal`), live
 //! hardware MIDI (`WinMM`/`CoreMIDI`/`ALSA`), 128-GM `A320U.sf2` / custom `.sf2`
-//! SoundFonts, out-of-process VST3/VST2 plugins (`surf-vst-host` — verified with
+//! SoundFonts, out-of-process VST3/VST2 plugins (`mujica-vst-host` — verified with
 //! Kontakt 8), and 24-bit WAV offline bounce without FFI link coupling.
 
 use std::collections::HashMap;
@@ -16,13 +16,13 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
-use surf_audio::render::{RenderOptions, render_timeline_to_wav};
-use surf_audio::soundfont::{SoundFontBank, default_soundfont_path, scan_soundfonts};
-use surf_audio::{AudioEngine, Command, MAX_SLOTS, OutputEvent, Route, Synth};
-use surf_core::song::{Hand, TimedControl, TimedNote, Timeline};
-use surf_midi::{LiveEvent, MidiHub, PortChange};
-use surf_plugin::client::VstClient;
-use surf_plugin::scan::{scan_folder, scan_plugin_paths};
+use mujica_audio::render::{RenderOptions, render_timeline_to_wav};
+use mujica_audio::soundfont::{SoundFontBank, default_soundfont_path, scan_soundfonts};
+use mujica_audio::{AudioEngine, Command, MAX_SLOTS, OutputEvent, Route, Synth};
+use mujica_core::song::{Hand, TimedControl, TimedNote, Timeline};
+use mujica_midi::{LiveEvent, MidiHub, PortChange};
+use mujica_plugin::client::VstClient;
+use mujica_plugin::scan::{scan_folder, scan_plugin_paths};
 
 #[derive(Debug, Deserialize)]
 struct Envelope {
@@ -295,7 +295,7 @@ impl Daemon {
     fn new() -> Self {
         let mut audio = AudioEngine::new();
         let tx = audio.sender();
-        let sink: surf_midi::NoteSink = Arc::new(move |ev: LiveEvent| {
+        let sink: mujica_midi::NoteSink = Arc::new(move |ev: LiveEvent| {
             let cmd = match ev {
                 LiveEvent::NoteOn { key, velocity } => Command::NoteOn { key, velocity },
                 LiveEvent::NoteOff { key } => Command::NoteOff { key },

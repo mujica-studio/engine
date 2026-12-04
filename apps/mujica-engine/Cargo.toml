@@ -1,0 +1,23 @@
+[package]
+name = "mujica-engine"
+description = "Headless real-time DAW audio, MIDI, SoundFont2, and out-of-process VST3/VST2 engine daemon for Mujica Studio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "mujica-engine"
+path = "src/main.rs"
+
+[dependencies]
+surf-core.workspace = true
+surf-audio.workspace = true
+surf-midi.workspace = true
+surf-platform.workspace = true
+surf-plugin.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+hound.workspace = true

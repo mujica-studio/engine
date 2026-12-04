@@ -15,6 +15,7 @@ mujica-audio.workspace = true
 mujica-midi.workspace = true
 mujica-platform.workspace = true
 mujica-plugin.workspace = true
+mujica-visual.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true

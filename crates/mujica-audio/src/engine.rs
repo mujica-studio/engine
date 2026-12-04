@@ -86,6 +86,17 @@ pub enum Command {
         slot: u8,
         gain: f32,
     },
+    /// Non-destructively bypass (mute output while keeping plugin DSP drained)
+    /// a single instrument/plugin rack slot.
+    SetSlotBypass {
+        slot: u8,
+        bypassed: bool,
+    },
+    /// Synthesize an immediate zero-latency studio metronome click directly on
+    /// the audio thread (downbeat accent = high pitch, normal beat = lower).
+    MetronomeClick {
+        accent: bool,
+    },
     /// The track live input plays, by index.
     SetInput(u16),
     ControlChange {
@@ -214,6 +225,12 @@ enum Retired {
 struct Core {
     slots: Vec<Option<Box<dyn Instrument>>>,
     gains: [f32; MAX_SLOTS],
+    bypassed: [bool; MAX_SLOTS],
+    click_phase: f32,
+    click_freq: f32,
+    click_remaining: u32,
+    click_total: u32,
+    click_gain: f32,
     routes: Vec<Route>,
     input: u16,
     /// Where each live key went, so its note-off follows it even if the
@@ -276,6 +293,12 @@ impl Core {
         Self {
             slots: std::iter::repeat_with(|| None).take(MAX_SLOTS).collect(),
             gains: [1.0; MAX_SLOTS],
+            bypassed: [false; MAX_SLOTS],
+            click_phase: 0.0,
+            click_freq: 1000.0,
+            click_remaining: 0,
+            click_total: 1,
+            click_gain: 0.0,
             routes: Vec::new(),
             input: 0,
             held: [None; 128],
@@ -640,6 +663,19 @@ impl Core {
                     *g = gain.clamp(0.0, 2.0);
                 }
             }
+            Command::SetSlotBypass { slot, bypassed } => {
+                if let Some(b) = self.bypassed.get_mut(slot as usize) {
+                    *b = bypassed;
+                }
+            }
+            Command::MetronomeClick { accent } => {
+                let dur_samples = ((self.sample_rate * 0.036) as u32).max(64);
+                self.click_phase = 0.0;
+                self.click_freq = if accent { 1568.0 } else { 1046.5 };
+                self.click_total = dur_samples;
+                self.click_remaining = dur_samples;
+                self.click_gain = if accent { 0.34 } else { 0.22 };
+            }
             Command::SetRoutesAndInput { routes, input } => {
                 let before = self.route(self.input);
                 let old = std::mem::replace(&mut self.routes, routes);
@@ -998,11 +1034,37 @@ impl Core {
                 // Every slot runs each chunk, even a silent one: a plugin
                 // host's audio ring has to keep draining.
                 instrument.process(buf, chunk);
-                let gain = self.gains[index];
+                let gain = if self.bypassed[index] {
+                    0.0
+                } else {
+                    self.gains[index]
+                };
                 for (mix, sample) in out.iter_mut().zip(buf.iter()) {
                     let s = sample * gain;
                     slot_peaks[index] = slot_peaks[index].max(s.abs());
                     *mix += s;
+                }
+            }
+            if self.click_remaining > 0 {
+                let phase_inc =
+                    std::f32::consts::TAU * self.click_freq / (self.sample_rate as f32).max(1.0);
+                let total = self.click_total.max(1) as f32;
+                for frame in 0..chunk {
+                    if self.click_remaining == 0 {
+                        break;
+                    }
+                    let env = (self.click_remaining as f32 / total).powi(2);
+                    let s = (self.click_phase.sin()
+                        + 0.35 * (self.click_phase * 2.0).sin())
+                        * env
+                        * self.click_gain;
+                    out[frame * 2] += s;
+                    out[frame * 2 + 1] += s;
+                    self.click_phase += phase_inc;
+                    if self.click_phase >= std::f32::consts::TAU {
+                        self.click_phase -= std::f32::consts::TAU;
+                    }
+                    self.click_remaining -= 1;
                 }
             }
             for sample in out.iter_mut() {

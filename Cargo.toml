@@ -14,7 +14,7 @@ exclude = ["vendor/vst", "vendor/vst3-host"]
 default-members = ["apps/mujica-engine", "apps/mujica-vst-host"]
 
 [workspace.package]
-version = "0.4.0"
+version = "0.7.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 
@@ -24,6 +24,7 @@ mujica-midi = { path = "crates/mujica-midi" }
 mujica-audio = { path = "crates/mujica-audio" }
 mujica-platform = { path = "crates/mujica-platform" }
 mujica-plugin = { path = "crates/mujica-plugin" }
+mujica-visual = { path = "crates/mujica-visual" }
 
 anyhow = "1"
 base64 = "0.22.1"

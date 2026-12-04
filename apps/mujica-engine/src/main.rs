@@ -10,19 +10,29 @@
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
-use mujica_audio::render::{RenderOptions, render_timeline_to_wav};
+use mujica_audio::render::{
+    RenderOptions, StemTrackSpec, render_stems_to_wav, render_timeline_to_wav,
+    render_with_instrument,
+};
 use mujica_audio::soundfont::{SoundFontBank, default_soundfont_path, scan_soundfonts};
 use mujica_audio::{AudioEngine, Command, MAX_SLOTS, OutputEvent, Route, Synth};
-use mujica_core::song::{Hand, TimedControl, TimedNote, Timeline};
+use mujica_core::project::Project;
+use mujica_core::song::{
+    ControlChange, Hand, Note as SongNote, Song, TimedControl, TimedNote, Timeline,
+};
+use mujica_core::visual::{AspectPreset, VideoResolution, VisualConfig, VisualTheme};
 use mujica_midi::{LiveEvent, MidiHub, PortChange};
 use mujica_plugin::client::VstClient;
 use mujica_plugin::scan::{scan_folder, scan_plugin_paths};
+use mujica_visual::export::{VideoExportOptions, export_video_mp4, find_ffmpeg};
+use mujica_visual::{RendererBackend, export_snapshot_png};
 
 #[derive(Debug, Deserialize)]
 struct Envelope {
@@ -63,6 +73,13 @@ enum EngineCommand {
     SetSlotGain {
         slot: u8,
         gain: f32,
+    },
+    SetSlotBypass {
+        slot: u8,
+        bypassed: bool,
+    },
+    MetronomeClick {
+        accent: bool,
     },
     SetRoutes {
         routes: Vec<RouteDto>,
@@ -152,7 +169,57 @@ enum EngineCommand {
         #[serde(default)]
         gain: Option<f32>,
     },
+    BounceStems {
+        dir: String,
+        #[serde(default)]
+        tracks: Vec<StemTrackDto>,
+        #[serde(default)]
+        sample_rate: Option<u32>,
+        #[serde(default)]
+        tail_secs: Option<f64>,
+        #[serde(default)]
+        gain: Option<f32>,
+        #[serde(default = "default_true")]
+        include_master: bool,
+    },
+    ExportVideo {
+        path: String,
+        #[serde(default)]
+        resolution: Option<String>,
+        #[serde(default)]
+        aspect: Option<String>,
+        #[serde(default)]
+        fps: Option<u32>,
+        #[serde(default)]
+        theme: Option<String>,
+        #[serde(default)]
+        tail_secs: Option<f64>,
+        #[serde(default)]
+        sample_rate: Option<u32>,
+        #[serde(default)]
+        preview_secs: Option<f64>,
+    },
     Shutdown,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_one() -> f32 {
+    1.0
+}
+
+#[derive(Debug, Deserialize)]
+struct StemTrackDto {
+    track_index: u16,
+    name: String,
+    #[serde(default)]
+    bank: u8,
+    #[serde(default)]
+    program: u8,
+    #[serde(default = "default_one")]
+    gain: f32,
 }
 
 #[derive(Debug, Deserialize)]
@@ -437,6 +504,20 @@ impl Daemon {
                 });
                 Ok((None, false))
             }
+            EngineCommand::SetSlotBypass { slot, bypassed } => {
+                if (slot as usize) >= MAX_SLOTS {
+                    bail!("slot {slot} out of range (max {})", MAX_SLOTS - 1);
+                }
+                self.audio.send(Command::SetSlotBypass { slot, bypassed });
+                Ok((
+                    Some(serde_json::json!({ "slot": slot, "bypassed": bypassed })),
+                    false,
+                ))
+            }
+            EngineCommand::MetronomeClick { accent } => {
+                self.audio.send(Command::MetronomeClick { accent });
+                Ok((None, false))
+            }
             EngineCommand::SetRoutes { routes } => {
                 let rs = routes
                     .into_iter()
@@ -718,7 +799,19 @@ impl Daemon {
                     tail_secs: tail_secs.unwrap_or(2.0),
                     gain: gain.unwrap_or(0.9),
                 };
-                let stats = render_timeline_to_wav(&self.timeline, &path, &opts)?;
+                let stats = if let Some(ref sf_path) = self.default_sf2 {
+                    if let Ok(bank) = SoundFontBank::load(sf_path) {
+                        if let Ok(mut inst) = bank.instantiate(opts.sample_rate) {
+                            render_with_instrument(&self.timeline, &mut inst, &path, &opts)?
+                        } else {
+                            render_timeline_to_wav(&self.timeline, &path, &opts)?
+                        }
+                    } else {
+                        render_timeline_to_wav(&self.timeline, &path, &opts)?
+                    }
+                } else {
+                    render_timeline_to_wav(&self.timeline, &path, &opts)?
+                };
                 Ok((
                     Some(serde_json::json!({
                         "path": stats.path,
@@ -729,6 +822,168 @@ impl Daemon {
                     })),
                     false,
                 ))
+            }
+            EngineCommand::BounceStems {
+                dir,
+                tracks,
+                sample_rate,
+                tail_secs,
+                gain,
+                include_master,
+            } => {
+                let opts = RenderOptions {
+                    sample_rate: sample_rate.unwrap_or(self.audio.sample_rate()),
+                    tail_secs: tail_secs.unwrap_or(2.0),
+                    gain: gain.unwrap_or(0.9),
+                };
+                let specs: Vec<StemTrackSpec> = tracks
+                    .into_iter()
+                    .map(|t| StemTrackSpec {
+                        track_index: t.track_index,
+                        name: t.name,
+                        bank: t.bank,
+                        program: t.program,
+                        gain: t.gain,
+                    })
+                    .collect();
+                let report = render_stems_to_wav(
+                    &self.timeline,
+                    &dir,
+                    &specs,
+                    include_master,
+                    self.default_sf2.as_deref(),
+                    &opts,
+                )?;
+                let stems_json: Vec<serde_json::Value> = report
+                    .stems
+                    .iter()
+                    .map(|s| {
+                        serde_json::json!({
+                            "track_index": s.track_index,
+                            "name": s.name,
+                            "path": s.path,
+                            "frames": s.frames,
+                            "duration": s.duration,
+                            "peak": s.peak,
+                            "is_master": s.is_master,
+                        })
+                    })
+                    .collect();
+                Ok((
+                    Some(serde_json::json!({
+                        "dir": report.dir,
+                        "sample_rate": report.sample_rate,
+                        "count": report.stems.len(),
+                        "stems": stems_json,
+                    })),
+                    false,
+                ))
+            }
+            EngineCommand::ExportVideo {
+                path,
+                resolution,
+                aspect,
+                fps,
+                theme,
+                tail_secs,
+                sample_rate,
+                preview_secs,
+            } => {
+                let mut visual = VisualConfig::default();
+                visual.resolution = match resolution.as_deref() {
+                    Some("720p") => VideoResolution::Hd720,
+                    Some("4k") | Some("4K") | Some("2160p") => VideoResolution::Uhd4k,
+                    _ => VideoResolution::Fhd1080,
+                };
+                visual.aspect = match aspect.as_deref() {
+                    Some("9:16") | Some("portrait") => AspectPreset::Portrait9x16,
+                    _ => AspectPreset::Landscape16x9,
+                };
+                if let Some(f) = fps {
+                    visual.fps = f.clamp(24, 60);
+                }
+                visual.theme = match theme.as_deref().map(|s| s.to_ascii_lowercase()).as_deref() {
+                    Some("concert") => VisualTheme::Concert,
+                    Some("ember") => VisualTheme::Ember,
+                    Some("aurora") => VisualTheme::Aurora,
+                    _ => VisualTheme::Obsidian,
+                };
+                visual.repair();
+
+                let project = timeline_to_visual_project(&self.timeline);
+                let out_path = PathBuf::from(&path);
+                let is_png_target = out_path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("png"));
+
+                if is_png_target || find_ffmpeg().is_none() {
+                    let png_path = if is_png_target {
+                        out_path.clone()
+                    } else {
+                        out_path.with_extension("png")
+                    };
+                    let t = preview_secs
+                        .unwrap_or_else(|| (self.timeline.duration * 0.25).min(2.0).max(0.1));
+                    let (w, h) = visual.dimensions();
+                    let backend = export_snapshot_png(
+                        &project,
+                        t,
+                        visual,
+                        RendererBackend::Auto,
+                        &png_path,
+                    )?;
+                    Ok((
+                        Some(serde_json::json!({
+                            "format": "png",
+                            "path": png_path.display().to_string(),
+                            "width": w,
+                            "height": h,
+                            "backend": backend.short_label(),
+                            "ffmpeg_found": find_ffmpeg().is_some(),
+                        })),
+                        false,
+                    ))
+                } else {
+                    let tail = tail_secs.unwrap_or(1.5).max(0.0);
+                    let sr = sample_rate.unwrap_or(self.audio.sample_rate());
+                    let wav_tmp = std::env::temp_dir().join(format!(
+                        "mujica-video-audio-{}.wav",
+                        std::process::id()
+                    ));
+                    let render_opts = RenderOptions {
+                        sample_rate: sr,
+                        tail_secs: tail,
+                        gain: 0.9,
+                    };
+                    let _ = render_timeline_to_wav(&self.timeline, &wav_tmp, &render_opts)?;
+                    let cancel = AtomicBool::new(false);
+                    let vopts = VideoExportOptions {
+                        visual,
+                        audio_wav: wav_tmp.clone(),
+                        output_mp4: out_path,
+                        tail_secs: tail,
+                        backend: RendererBackend::Auto,
+                        ffmpeg_path: None,
+                    };
+                    let stats = export_video_mp4(&project, &vopts, &cancel, |_| {});
+                    let _ = std::fs::remove_file(&wav_tmp);
+                    let stats = stats?;
+                    Ok((
+                        Some(serde_json::json!({
+                            "format": "mp4",
+                            "path": stats.output_path,
+                            "width": stats.width,
+                            "height": stats.height,
+                            "fps": stats.fps,
+                            "frames": stats.frames,
+                            "duration": stats.duration_secs,
+                            "backend": stats.backend.short_label(),
+                            "ffmpeg_found": true,
+                        })),
+                        false,
+                    ))
+                }
             }
             EngineCommand::Shutdown => {
                 self.audio.stop();
@@ -898,6 +1153,38 @@ fn run_stdio_loop(emit_meters: bool) -> Result<()> {
     Ok(())
 }
 
+fn timeline_to_visual_project(timeline: &Timeline) -> Project {
+    // Song::empty() uses 480 TPQ at 120 BPM => 960 ticks/sec.
+    const TICKS_PER_SEC: f64 = 960.0;
+    let mut song = Song::empty();
+    song.notes = timeline
+        .notes
+        .iter()
+        .map(|n| {
+            let start_tick = (n.start.max(0.0) * TICKS_PER_SEC).round() as u64;
+            let dur_ticks = ((n.end - n.start).max(0.02) * TICKS_PER_SEC).round().max(1.0) as u64;
+            SongNote {
+                key: n.key,
+                velocity: n.velocity,
+                channel: n.channel,
+                start_tick,
+                duration_ticks: dur_ticks,
+            }
+        })
+        .collect();
+    song.controls = timeline
+        .controls
+        .iter()
+        .map(|c| ControlChange {
+            controller: c.controller,
+            value: c.value,
+            channel: c.channel,
+            tick: (c.time.max(0.0) * TICKS_PER_SEC).round() as u64,
+        })
+        .collect();
+    Project::from_song(&song)
+}
+
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
     let mut emit_meters = true;
@@ -1010,6 +1297,115 @@ mod tests {
         let _ = std::fs::remove_file(&wav_path);
 
         // Shutdown
+        let (_, exit) = daemon.handle(EngineCommand::Shutdown).unwrap();
+        assert!(exit);
+    }
+
+    #[test]
+    fn v07_metronome_bypass_stems_and_video_export() {
+        let mut daemon = Daemon::new();
+
+        // Metronome click + slot bypass commands succeed cleanly
+        daemon
+            .handle(EngineCommand::MetronomeClick { accent: true })
+            .unwrap();
+        daemon
+            .handle(EngineCommand::MetronomeClick { accent: false })
+            .unwrap();
+        let (byp, _) = daemon
+            .handle(EngineCommand::SetSlotBypass {
+                slot: 1,
+                bypassed: true,
+            })
+            .unwrap();
+        assert_eq!(byp.unwrap()["bypassed"], true);
+
+        // Load a two-track timeline (Right Hand on track 0, Left Hand on track 1)
+        daemon
+            .handle(EngineCommand::LoadTimeline {
+                notes: vec![
+                    NoteDto {
+                        key: 72,
+                        velocity: 96,
+                        channel: 0,
+                        track: 0,
+                        track_id: 1,
+                        hand: Some("right".into()),
+                        voice: 1,
+                        start: 0.0,
+                        end: 0.45,
+                    },
+                    NoteDto {
+                        key: 48,
+                        velocity: 88,
+                        channel: 1,
+                        track: 1,
+                        track_id: 2,
+                        hand: Some("left".into()),
+                        voice: 1,
+                        start: 0.05,
+                        end: 0.5,
+                    },
+                ],
+                controls: vec![],
+                duration: 0.6,
+            })
+            .unwrap();
+
+        // Bounce 24-bit per-track stems + master WAV
+        let stems_dir = std::env::temp_dir().join("mujica_v07_stems_test");
+        let _ = std::fs::remove_dir_all(&stems_dir);
+        let (stems_res, _) = daemon
+            .handle(EngineCommand::BounceStems {
+                dir: stems_dir.display().to_string(),
+                tracks: vec![
+                    StemTrackDto {
+                        track_index: 0,
+                        name: "Right Hand".into(),
+                        bank: 0,
+                        program: 0,
+                        gain: 1.0,
+                    },
+                    StemTrackDto {
+                        track_index: 1,
+                        name: "Left Hand".into(),
+                        bank: 0,
+                        program: 0,
+                        gain: 0.9,
+                    },
+                ],
+                sample_rate: Some(48_000),
+                tail_secs: Some(0.2),
+                gain: Some(0.9),
+                include_master: true,
+            })
+            .unwrap();
+        let stems_val = stems_res.unwrap();
+        assert_eq!(stems_val["count"], 3); // Master + 2 tracks
+        let _ = std::fs::remove_dir_all(&stems_dir);
+
+        // Export 1080p performance visual snapshot PNG (deterministic across GPU/CPU)
+        let png_path = std::env::temp_dir().join("mujica_v07_stage_preview.png");
+        let _ = std::fs::remove_file(&png_path);
+        let (vid_res, _) = daemon
+            .handle(EngineCommand::ExportVideo {
+                path: png_path.display().to_string(),
+                resolution: Some("720p".into()),
+                aspect: Some("16:9".into()),
+                fps: Some(30),
+                theme: Some("obsidian".into()),
+                tail_secs: Some(0.2),
+                sample_rate: Some(48_000),
+                preview_secs: Some(0.15),
+            })
+            .unwrap();
+        let vid_val = vid_res.unwrap();
+        assert_eq!(vid_val["format"], "png");
+        assert_eq!(vid_val["width"], 1280);
+        assert_eq!(vid_val["height"], 720);
+        assert!(png_path.is_file());
+        let _ = std::fs::remove_file(&png_path);
+
         let (_, exit) = daemon.handle(EngineCommand::Shutdown).unwrap();
         assert!(exit);
     }

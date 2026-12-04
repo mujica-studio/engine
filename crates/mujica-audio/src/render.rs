@@ -279,6 +279,163 @@ pub fn mix_stems(
     })
 }
 
+#[derive(Clone, Debug)]
+pub struct StemTrackSpec {
+    pub track_index: u16,
+    pub name: String,
+    pub bank: u8,
+    pub program: u8,
+    pub gain: f32,
+}
+
+#[derive(Clone, Debug)]
+pub struct StemExportItem {
+    pub track_index: Option<u16>,
+    pub name: String,
+    pub path: String,
+    pub frames: u64,
+    pub duration: f64,
+    pub peak: f32,
+    pub is_master: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct StemExportReport {
+    pub dir: String,
+    pub sample_rate: u32,
+    pub stems: Vec<StemExportItem>,
+}
+
+fn sanitize_stem_name(raw: &str, fallback_idx: usize) -> String {
+    let mut out = String::new();
+    for ch in raw.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
+            out.push(ch);
+        } else if ch.is_whitespace() && !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    let trimmed = out.trim_matches('-').to_string();
+    if trimmed.is_empty() {
+        format!("track-{}", fallback_idx + 1)
+    } else {
+        trimmed
+    }
+}
+
+/// Render each track in `specs` to its own 24-bit stereo WAV stem inside `dir`,
+/// plus an optional `00-Master.wav` mixdown. Uses `sf2_path` (SoundFont2) when
+/// available and falls back cleanly to the built-in physical piano `Synth`.
+pub fn render_stems_to_wav(
+    timeline: &Timeline,
+    dir: impl AsRef<Path>,
+    specs: &[StemTrackSpec],
+    include_master: bool,
+    sf2_path: Option<&Path>,
+    options: &RenderOptions,
+) -> Result<StemExportReport> {
+    let dir = dir.as_ref();
+    std::fs::create_dir_all(dir)
+        .with_context(|| format!("could not create stems directory {}", dir.display()))?;
+
+    let sf2_bank = sf2_path.and_then(|p| super::soundfont::SoundFontBank::load(p).ok());
+
+    // If caller omitted explicit specs, auto-discover distinct track indices in timeline.
+    let auto_specs: Vec<StemTrackSpec> = if specs.is_empty() {
+        let mut ids: Vec<u16> = timeline.notes.iter().map(|n| n.track).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        if ids.is_empty() {
+            ids.push(0);
+        }
+        ids.into_iter()
+            .map(|t| StemTrackSpec {
+                track_index: t,
+                name: format!("Track-{}", t + 1),
+                bank: 0,
+                program: 0,
+                gain: 1.0,
+            })
+            .collect()
+    } else {
+        specs.to_vec()
+    };
+
+    let mut exported = Vec::new();
+    let mut mix_inputs: Vec<(std::path::PathBuf, f32)> = Vec::new();
+
+    for (idx, spec) in auto_specs.iter().enumerate() {
+        let notes: Vec<_> = timeline
+            .notes
+            .iter()
+            .copied()
+            .filter(|n| n.track == spec.track_index)
+            .collect();
+        let controls: Vec<_> = timeline
+            .controls
+            .iter()
+            .copied()
+            .filter(|c| c.track == spec.track_index)
+            .collect();
+        let stem_tl = Timeline {
+            notes,
+            controls,
+            duration: timeline.duration,
+        };
+        let safe = sanitize_stem_name(&spec.name, idx);
+        let stem_path = dir.join(format!("{:02}-{safe}.wav", idx + 1));
+
+        let stats = if let Some(ref bank) = sf2_bank {
+            let mut inst = bank.instantiate(options.sample_rate)?;
+            inst.select_preset(0, spec.bank.min(127), spec.program.min(127));
+            for ch in 0..16u8 {
+                if ch != 9 {
+                    inst.program_change(ch, spec.bank.min(127), spec.program.min(127));
+                }
+            }
+            render_with_instrument(&stem_tl, &mut inst, &stem_path, options)?
+        } else {
+            let mut synth = Synth::new(options.sample_rate as f32);
+            synth.set_master_gain(options.gain);
+            render_with_instrument(&stem_tl, &mut synth, &stem_path, options)?
+        };
+
+        mix_inputs.push((stem_path.clone(), spec.gain.clamp(0.0, 2.0)));
+        exported.push(StemExportItem {
+            track_index: Some(spec.track_index),
+            name: spec.name.clone(),
+            path: stats.path,
+            frames: stats.frames,
+            duration: stats.duration,
+            peak: stats.peak,
+            is_master: false,
+        });
+    }
+
+    if include_master && !mix_inputs.is_empty() {
+        let master_path = dir.join("00-Master.wav");
+        let master_stats = mix_stems(&mix_inputs, &master_path, options.sample_rate, options.gain)?;
+        exported.insert(
+            0,
+            StemExportItem {
+                track_index: None,
+                name: "Master".to_string(),
+                path: master_stats.path,
+                frames: master_stats.frames,
+                duration: master_stats.duration,
+                peak: master_stats.peak,
+                is_master: true,
+            },
+        );
+    }
+
+    Ok(StemExportReport {
+        dir: dir.display().to_string(),
+        sample_rate: options.sample_rate,
+        stems: exported,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
